@@ -180,7 +180,8 @@ jobs:
   macos:
     needs: bundle
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    # macOS is juicebox's (AttilaTheFun/juicebox: Apple's userland and Xcode), in the job's own container
+    runs-on: [self-hosted, ci]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -188,10 +189,13 @@ jobs:
         with: { name: bundle, path: .build }
       - run: |
           unzip -q .build/CWebRTC.artifactbundle.zip -d .build/bundle
-          swift run --package-path Tools/cwebrtc_bundle cwebrtc-bundle pin --path .build/bundle/CWebRTC.artifactbundle
-      - run: swift build --build-tests
+          juicebox-ci up
+          juicebox-ci run --timeout 900 -- swift run --package-path Tools/cwebrtc_bundle cwebrtc-bundle pin --path .build/bundle/CWebRTC.artifactbundle
+      - run: juicebox-ci run --timeout 1500 -- swift build --build-tests
       - shell: bash
-        run: set -o pipefail; swift test --skip-build 2>&1 | tee macos.log
+        run: set -o pipefail; juicebox-ci run --timeout 600 -- swift test --skip-build 2>&1 | tee macos.log
+      - if: always()
+        run: juicebox-ci down || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with: { name: macos-log, path: macos.log, retention-days: 1 }
