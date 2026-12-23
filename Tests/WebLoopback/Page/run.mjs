@@ -3,7 +3,8 @@
 // copied beside it) on a loopback port of its own, opens the page, and
 // waits for the Swift side to set `webLoopback`. Exits 0 on "ok".
 //
-//   node run.mjs   (Playwright's Chromium installed)
+//   node run.mjs                 (Playwright's Chromium installed)
+//   CHROME=<path> node run.mjs   (another Chrome or Chromium)
 import { chromium } from "playwright";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -25,7 +26,7 @@ const server = createServer(async (request, response) => {
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const url = `http://127.0.0.1:${server.address().port}/index.html`;
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.CHROME });
 let outcome = "timed out";
 try {
   const page = await browser.newPage();

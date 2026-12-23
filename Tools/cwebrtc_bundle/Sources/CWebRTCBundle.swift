@@ -9,7 +9,7 @@ struct CWebRTCBundle: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "cwebrtc-bundle",
         abstract: "Build CWebRTC's artifact bundle from LiveKit's prebuilt libwebrtc.",
-        subcommands: [Variant.self, Assemble.self, Pin.self, NextVersion.self, Prepare.self, Verify.self]
+        subcommands: [Variant.self, Loopback.self, Assemble.self, Pin.self, NextVersion.self, Prepare.self, Verify.self]
     )
 }
 
@@ -34,13 +34,34 @@ enum Platform: String, CaseIterable, ExpressibleByArgument {
 
     var isAndroid: Bool { self == .androidArm64 || self == .androidX64 }
 
-    /// clang's target for the shim on Android, the NDK's (Linux: the host's).
-    var clangTarget: String? {
+    /// clang's target for the shim: Android's as the NDK names it.
+    var clangTarget: String {
         switch self {
-        case .linuxX64, .linuxArm64: nil
+        case .linuxX64, .linuxArm64: triple
         case .androidArm64: "aarch64-linux-android28"
         case .androidX64: "x86_64-linux-android28"
         }
+    }
+
+    /// clang's target and sysroot: Linux's a pinned one (LinuxSysroot, made
+    /// in `work`), so neither the processor nor the system it's built on
+    /// matters; Android's the NDK's.
+    func compilerTarget(work: URL, ndk: String?) throws -> [String] {
+        guard isAndroid else {
+            return ["--target=\(clangTarget)", "--sysroot=\(try LinuxSysroot.make(self, work: work).path)"]
+        }
+        guard let ndk else { throw ValidationError("\(rawValue) needs --ndk <the Android NDK's root>") }
+        return ["--target=\(clangTarget)", "--sysroot=\(try Self.prebuilt(ndk).appendingPathComponent("sysroot").path)"]
+    }
+
+    /// The NDK's one prebuilt toolchain (named for the computer it's for:
+    /// only its sysroot and clang's headers are used here, on any computer).
+    static func prebuilt(_ ndk: String) throws -> URL {
+        let folder = URL(fileURLWithPath: ndk).appendingPathComponent("toolchains/llvm/prebuilt")
+        guard let host = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted().first else {
+            throw ValidationError("no prebuilt toolchain in \(folder.path)")
+        }
+        return folder.appendingPathComponent(host)
     }
 
     /// The system libraries a program links beside the bundle's. Linux's
@@ -104,7 +125,8 @@ struct Variant: ParsableCommand {
         guard let expected = Pins.sha256[livekit]?[platform] else {
             throw ValidationError("\(livekit) has no pinned SHA-256 for \(platform.rawValue) in Pins.swift")
         }
-        let work = URL(fileURLWithPath: work).appendingPathComponent("\(livekit)-\(platform.rawValue)")
+        let downloads = URL(fileURLWithPath: work)
+        let work = downloads.appendingPathComponent("\(livekit)-\(platform.rawValue)")
         let release = work.appendingPathComponent("\(platform.rawValue)-release")
         let zip = work.appendingPathComponent("webrtc.zip")
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
@@ -129,19 +151,12 @@ struct Variant: ParsableCommand {
         // carries Chromium's own libc++ (std::__Cr), whose headers its
         // release ships; Android's is built against the NDK's (std::__ndk1),
         // so the shim takes the NDK's sysroot and headers.
-        let target: [String]
+        var target = try platform.compilerTarget(work: downloads, ndk: ndk)
         let cxxLibrary: [String]
-        if let clangTarget = platform.clangTarget {
-            guard let ndk else { throw ValidationError("\(platform.rawValue) needs --ndk <the Android NDK's root>") }
-            let prebuilt = URL(fileURLWithPath: ndk).appendingPathComponent("toolchains/llvm/prebuilt")
-            guard let host = try fm.contentsOfDirectory(atPath: prebuilt.path).sorted().first else {
-                throw ValidationError("no prebuilt toolchain in \(prebuilt.path)")
-            }
-            let sysroot = prebuilt.appendingPathComponent(host).appendingPathComponent("sysroot")
-            target = ["--target=\(clangTarget)", "--sysroot=\(sysroot.path)", "-ffile-prefix-map=\(ndk)=ndk"]
+        if platform.isAndroid, let ndk {
+            target.append("-ffile-prefix-map=\(ndk)=ndk")
             cxxLibrary = []
         } else {
-            target = []
             cxxLibrary = [
                 "-nostdinc++",
                 "-isystem", include.appendingPathComponent("buildtools/third_party/libc++").path,

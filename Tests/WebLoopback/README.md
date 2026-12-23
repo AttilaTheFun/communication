@@ -7,8 +7,8 @@ concurrency on the browser's) is the test's dependency, not Communication's.
 
 ```sh
 cd Tests/WebLoopback
-swift package --swift-sdk swift-6.4.2-RELEASE_wasm js --use-cdn --product WebLoopback
+swift package --swift-sdk swift-6.4.2-RELEASE_wasm js --product WebLoopback
 ln -sfn ../.build/plugins/PackageToJS/outputs/Package Page/Package
 cp ../../Web/communication_webrtc.js Page/
-(cd Page && npm ci && npx playwright install --with-deps chromium && node run.mjs)
+(cd Page && npm ci && npx playwright install chromium && node run.mjs)
 ```

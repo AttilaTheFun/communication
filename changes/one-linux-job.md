@@ -1,0 +1,1 @@
+- CWebRTC's bundle comes out byte for byte the same on any Linux computer, x64 or arm64: Linux's variants are compiled against a pinned copy of Ubuntu 24.04's C library.

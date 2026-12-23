@@ -22,13 +22,14 @@ on (`X.(Y+1).0`) in a pull request first, as P2PRC's line rule has it.
 - **CWebRTC.artifactbundle.zip:** CWebRTC's SE-0482 artifact bundle
   (`Docs/platforms.md`), from LiveKit's pinned libwebrtc
   (`Tools/cwebrtc_bundle/Sources/Pins.swift`), one variant per native
-  platform, each tested on its own runner.
+  platform. Its C loopback runs on both of Linux's, x64's under Rosetta, and
+  is linked for Android's.
 - **SHA256SUMS:** the bundle's checksum and the proof's.
 - **proof.zip and proof-diff.json:** build_tools' `tests-proof` of the
   release's `swift test` runs (Linux over the release's bundle; macOS),
   compared with the release before's (`proof-diff`), as Shireworks Kit's
   releases carry. CWebRTC's C loopback on each variant and the web loopback
-  in headless Chromium gate the release too.
+  in headless Chrome gate the release too.
 - **The notes:** the release's section of CHANGELOG.md, made from the
   `changes/` entries added since the release before.
 
@@ -38,8 +39,10 @@ A tag's `Package.swift` has to name that release's bundle by URL and
 checksum, and the tag has to be on a commit of main with CI. So the checksum
 reaches main before the release, in a pull request, which works because the
 bundle is reproducible. The same pinned libwebrtc, shim and tool give the
-same zip byte for byte: the shim is compiled with `-ffile-prefix-map`, and
-the zip has fixed times, sorted entries and no extra attributes.
+same zip byte for byte, on any Linux computer: the shim is compiled with
+`-ffile-prefix-map`, Linux's against a pinned copy of Ubuntu 24.04's C library
+(`Tools/cwebrtc_bundle/Sources/Sysroot.swift`) and Android's against the NDK's,
+and the zip has fixed times, sorted entries and no extra attributes.
 
 1. **Prepare:** a pull request runs `cwebrtc-bundle prepare` over a
    bundle built from its own commit. It points `Package.swift`'s `CWebRTC`
@@ -55,8 +58,8 @@ the zip has fixed times, sorted entries and no extra attributes.
    bundle and fails closed unless it's the one `Package.swift` names, at
    the URL of the version it's proposing (`verify --version`). Then it tests,
    proves, and drafts `vX.Y.N` of main's commit with the bundle attached.
-   Every job that builds the package (Linux, macOS, and the web test, which
-   takes the package by path) pins the run's bundle first, since SwiftPM
+   Every build of the package (Linux, macOS, and the web test, which takes
+   the package by path) pins the run's bundle first, since SwiftPM
    fetches every binary target it resolves, on any platform.
 4. **Publish:** Logan publishes it in Shireworks. The tag is made on that
    main commit, and the URL its `Package.swift` names now exists.
@@ -69,7 +72,7 @@ itself would notice; one depending on a version never does.
 
 1. `changes/` has an entry for each change since the release before
    (`changes/README.md`).
-2. Take the checksum CI's bundle job printed for main's commit (or build
+2. Take the checksum CI's bundle step printed for main's commit (or build
    the bundle: `cwebrtc-bundle variant` for each platform, then
    `assemble --version auto`), run `cwebrtc-bundle prepare --checksum <it>`
    (or `--zip <it>`) `--repository AttilaTheFun/communication`, and open
