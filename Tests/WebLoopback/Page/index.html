@@ -3,6 +3,10 @@
 <title>Communication web loopback</title>
 <!-- The test's page: PackageToJS's loader, with communication_webrtc.js's
      imports added to the module's. -->
+<!-- PackageToJS's one import from npm, from package-lock.json rather than a CDN. -->
+<script type="importmap">
+  { "imports": { "@bjorn3/browser_wasi_shim": "./node_modules/@bjorn3/browser_wasi_shim/dist/index.js" } }
+</script>
 <script type="module">
   import { instantiate } from "./Package/instantiate.js";
   import { defaultBrowserSetup } from "./Package/platforms/browser.js";
