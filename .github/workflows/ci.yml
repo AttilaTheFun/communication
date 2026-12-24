@@ -35,6 +35,15 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      # The runner has no network but its egress proxy, and WebRTC gathers no
+      # candidates on lo, so two peers here would never connect: an interface of
+      # the job's own, which leads nowhere.
+      - name: An interface for WebRTC
+        if: runner.environment == 'self-hosted'
+        run: |
+          ip link add webrtc0 type bridge
+          ip address add 192.0.2.1/32 dev webrtc0
+          ip link set webrtc0 up
       - name: Tools (a fork's)
         if: runner.environment == 'github-hosted'
         run: apt-get update -qq && apt-get install -y -qq curl unzip zip lld llvm
