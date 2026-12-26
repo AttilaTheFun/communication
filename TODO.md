@@ -38,6 +38,6 @@ and the native route proved on Linux arm64. The plan and its reasons are in
   glue (`ConvoHost`'s calls, `index.html`'s and `AppServices.kt`'s) goes.
 - LiveKit's published xcframework again once a release includes
   webrtc-sdk/webrtc#318 (`Docs/README.md`, To do).
-- The Apple backend's build and tests in CI (a macOS runner at release
-  verification); Linux builds and tests on every pull request and push to
-  main (.github/workflows/ci.yml).
+- The Apple backend's build and tests before a merge too: today they run in
+  the release job (juicebox), Linux's on every pull request and push to main
+  (.github/workflows/pr.yml, main.yml).
