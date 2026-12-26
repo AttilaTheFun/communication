@@ -59,9 +59,11 @@ struct HostPeerConnectionTests {
     }
 
     @Test func twoOpenChannelsNeedALabel() async throws {
-        let (a, _, b, bLog) = try await connectedPair()
+        let (a, aLog, b, bLog) = try await connectedPair()
         defer { withExtendedLifetime(b) {} }
         try await a.openDataChannel(label: "files")
+        // Each side learns of it on its own, and it is `a` that sends.
+        #expect(await aLog.wait { $0 == .dataChannelOpened(label: "files") })
         #expect(await bLog.wait { $0 == .dataChannelOpened(label: "files") })
         await #expect(throws: CommunicationError.self) { try await a.send(text: "which?") }
         try await a.send(text: "this one", on: "files")
