@@ -54,14 +54,14 @@ and the zip has fixed times, sorted entries and no extra attributes.
    verify`). It then tests the package over its own build
    (`cwebrtc-bundle pin --path`), so it never needs the asset, which doesn't
    exist until the release is published.
-3. **Release:** the Release workflow, dispatched on main, rebuilds the
+3. **Release:** the `release` workflow, dispatched on main, rebuilds the
    bundle and fails closed unless it's the one `Package.swift` names, at
    the URL of the version it's proposing (`verify --version`). Then it tests,
    proves, and drafts `vX.Y.N` of main's commit with the bundle attached.
    Every build of the package (Linux, macOS, and the web test, which takes
    the package by path) pins the run's bundle first, since SwiftPM
    fetches every binary target it resolves, on any platform.
-4. **Publish:** Logan publishes it in Shireworks. The tag is made on that
+4. **Publish:** Logan publishes it in Shireworks; no job starts. The tag is made on that
    main commit, and the URL its `Package.swift` names now exists.
 
 Between a prepare PR's merge and the release's publication, main names an
@@ -77,5 +77,6 @@ itself would notice; one depending on a version never does.
    `assemble --version auto`), run `cwebrtc-bundle prepare --checksum <it>`
    (or `--zip <it>`) `--repository AttilaTheFun/communication`, and open
    the pull request. CI rebuilds the bundle and confirms the checksum.
-3. Once it's merged, dispatch the Release workflow on main.
+3. Once it's merged, dispatch the `release` workflow on main. (Dispatched on
+   another branch, it's a trial: everything but the draft.)
 4. Manager checks the draft, then Logan publishes it in Shireworks.
