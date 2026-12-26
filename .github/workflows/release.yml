@@ -1,49 +1,62 @@
-name: Release
-# Communication's release proposal (Docs/releasing.md), dispatched on main:
-# CWebRTC's bundle built from LiveKit's pinned libwebrtc (each Linux variant's
-# C loopback run, Android's linked), the tests on Linux (over that bundle),
-# macOS and the web, their results the release's proof (build_tools'
-# tests-proof, compared with the release before's), then a draft vX.Y.N of
-# main's own commit (Shireworks releases nothing else), with the bundle,
-# SHA256SUMS, the proof and CHANGELOG.md's notes. The bundle is rebuilt here
-# and must be the one Package.swift already names, at this version's URL (a
-# prepare pull request put it there: Docs/releasing.md), or nothing is drafted.
-# Logan publishes it in Shireworks. Every job runs on Nimbus' runners.
+# Communication's release job, by hand (Docs/releasing.md): CWebRTC's bundle built from LiveKit's pinned libwebrtc (each
+# Linux variant's C loopback run, Android's linked), then the package over it on Linux, on macOS (juicebox) and on the
+# web (headless Chrome); Linux's and macOS's results are the release's proof, compared with the release before's. Then,
+# on main alone, a draft vX.Y.N of that commit, with the bundle, SHA256SUMS, the proof and CHANGELOG.md's notes, which
+# the owner publishes in Shireworks. The bundle must be the one Package.swift already names, at this version's URL (a
+# prepare pull request put it there), or nothing is drafted. From another branch it's a trial: everything but the draft,
+# and the bundle needs only be the one Package.swift names, at any version's URL. Publishing starts no job.
+# One pre-merge, one post-merge and one release job per repository, each on Nimbus' one CI image (`[self-hosted, ci]`:
+# Linux, and macOS in juicebox); none on GitHub's runners.
+# It signs nothing and fetches no secret: the draft is made with the job's own token.
+name: release
 on:
   workflow_dispatch:
-# One proposal at a time, never cancelled.
+# One at a time, none cancelled.
 concurrency:
   group: release
   cancel-in-progress: false
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 env:
-  # The shared tools, by tag (AttilaTheFun/build_tools).
-  BUILD_TOOLS_VERSION: v0.6.0
-  # The tag's commit, checked after the clone (a moved tag fails the run).
-  BUILD_TOOLS_COMMIT: 902d82d6d227a52c2efd6fe314f516fc7d631028
+  # tests-proof, proof-diff and release, by tag (AttilaTheFun/build_tools), and the tag's commit, checked after the clone.
+  BUILD_TOOLS_VERSION: v0.15.0
+  BUILD_TOOLS_COMMIT: e0725657c5313c3da7d64e132813a38253252660
   # LiveKit's libwebrtc, pinned by SHA-256 in Tools/cwebrtc_bundle/Sources/Pins.swift.
   LIVEKIT: webrtc-83af826
   # The NDK Swift's Android SDK sets up with, pinned by SHA-256.
   NDK: android-ndk-r27c
   NDK_SHA256: 59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc
-defaults:
-  run:
-    shell: bash
 jobs:
-  # The bundle, then the package over it as its users will get it: the core's
-  # tests and the native backend's over real WebRTC on Linux, and the web
-  # backend's in headless Chrome.
-  bundle:
-    if: github.ref == 'refs/heads/main'
+  release:
     runs-on: [self-hosted, ci]
-    timeout-minutes: 60
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      checksum: ${{ steps.bundle.outputs.checksum }}
+    timeout-minutes: 120
+    permissions:
+      # The draft and its assets.
+      contents: write
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with: { fetch-depth: 0 }
+      # Its tags too, for the version. No token kept in .git, which the tests and macOS see.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: { fetch-depth: 0, persist-credentials: false }
+      # On main: VERSION's line, one past its highest release or tag; a line with a
+      # published release is refused. A trial takes the newest CHANGELOG.md names.
+      - name: The version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            swift build --package-path Tools/cwebrtc_bundle
+            tool="$(swift build --package-path Tools/cwebrtc_bundle --show-bin-path)/cwebrtc-bundle"
+            version="$("$tool" next-version --repository "$GITHUB_REPOSITORY")"
+          else
+            version="$(sed -n 's/^## //p' CHANGELOG.md | sed -n 1p)"
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::the version is N.N.N, not '$version'"; exit 1; }
+          # Its notes, now rather than after the tests.
+          grep -qxF "## $version" CHANGELOG.md || { echo "::error::CHANGELOG.md has no $version section: prepare the release first"; exit 1; }
+          echo "VERSION=$version" | tee -a "$GITHUB_ENV"
       # The runner has no network but its egress proxy, and WebRTC gathers no
       # candidates on lo, so two peers here would never connect: an interface of
       # the job's own, which leads nowhere.
@@ -52,16 +65,6 @@ jobs:
           ip link add webrtc0 type bridge
           ip address add 192.0.2.1/32 dev webrtc0
           ip link set webrtc0 up
-      # VERSION's line, one past its highest release or tag; a line with a
-      # published release is refused.
-      - id: version
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          swift build --package-path Tools/cwebrtc_bundle
-          tool="$(swift build --package-path Tools/cwebrtc_bundle --show-bin-path)/cwebrtc-bundle"
-          version="$("$tool" next-version --repository "$GITHUB_REPOSITORY")"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
       # Android's shim is compiled against its sysroot and libc++ (LiveKit's
       # Android libwebrtc is built against it, std::__ndk1), by this image's clang.
       - name: The NDK
@@ -73,29 +76,39 @@ jobs:
       # (Docs/platforms.md: Waydroid, by hand).
       - name: The variants, and CWebRTC's loopback over each
         run: |
+          swift build --package-path Tools/cwebrtc_bundle
           tool="$(swift build --package-path Tools/cwebrtc_bundle --show-bin-path)/cwebrtc-bundle"
           for platform in linux-x64 linux-arm64 android-arm64 android-x64; do
             "$tool" variant --platform "$platform" --livekit "$LIVEKIT" --ndk "$RUNNER_TEMP/$NDK" --out .build/variants
             "$tool" loopback --platform "$platform" --variants .build/variants --ndk "$RUNNER_TEMP/$NDK"
           done
-      # Refused unless it's the bundle Package.swift names at this version's
-      # URL: the tag will be on this commit.
-      - id: bundle
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
+      # On main, refused unless it's the bundle Package.swift names at this
+      # version's URL: the tag will be on this commit.
+      - name: The bundle, compared with Package.swift's
         run: |
+          mkdir -p "$RUNNER_TEMP/files" "$RUNNER_TEMP/logs"
+          zip="$RUNNER_TEMP/files/CWebRTC.artifactbundle.zip"
+          url=(); [ "$GITHUB_REF" != refs/heads/main ] || url=(--version "$VERSION" --repository "$GITHUB_REPOSITORY")
           tool="$(swift build --package-path Tools/cwebrtc_bundle --show-bin-path)/cwebrtc-bundle"
-          "$tool" assemble --version "$VERSION" --out .build/CWebRTC.artifactbundle.zip .build/variants
-          "$tool" verify --zip .build/CWebRTC.artifactbundle.zip --version "$VERSION" --repository "$GITHUB_REPOSITORY"
-          echo "checksum=$(cat .build/CWebRTC.artifactbundle.zip.checksum)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with: { name: bundle, path: .build/CWebRTC.artifactbundle.zip, retention-days: 1 }
+          "$tool" assemble --version "$VERSION" --out "$zip" .build/variants
+          "$tool" verify --zip "$zip" "${url[@]}"
+          mv "$zip.checksum" "$RUNNER_TEMP/checksum"
+      # Every build from here is over this run's bundle: SwiftPM fetches every
+      # binary target, and the release's asset doesn't exist yet.
       - name: Linux
         run: |
-          unzip -q .build/CWebRTC.artifactbundle.zip -d .build/bundle
+          unzip -q "$RUNNER_TEMP/files/CWebRTC.artifactbundle.zip" -d .build/bundle
           swift run --package-path Tools/cwebrtc_bundle cwebrtc-bundle pin --path .build/bundle/CWebRTC.artifactbundle
           swift build --build-tests
-          swift test --skip-build 2>&1 | tee linux.log
+          swift test --skip-build 2>&1 | tee "$RUNNER_TEMP/logs/linux.log"
+      # The Apple backend (LiveKit's xcframework).
+      - name: macOS (juicebox)
+        run: |
+          juicebox-ci up
+          juicebox-ci run --timeout 1500 -- swift build --build-tests
+          juicebox-ci run --timeout 600 -- swift test --skip-build 2>&1 | tee "$RUNNER_TEMP/logs/macos.log"
+      - if: always()
+        run: juicebox-ci down || true
       # Tests/WebLoopback takes Communication by path, so over this run's
       # bundle too. The wasm SDK's checksum is from swift.org's release API;
       # the page's packages are package-lock.json's.
@@ -114,102 +127,41 @@ jobs:
         run: |
           npm ci --silent
           ip route add default dev webrtc0
+          trap 'ip route del default dev webrtc0' EXIT
           CHROME="$(command -v chrome)" node run.mjs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with: { name: linux-log, path: linux.log, retention-days: 1 }
-
-  # The Apple backend (LiveKit's xcframework).
-  # Over this run's bundle too: Package.swift names the release's asset,
-  # which doesn't exist until it's published, and SwiftPM resolves every
-  # binary target (CWebRTC is Linux's, but it's still fetched here).
-  macos:
-    needs: bundle
-    if: github.ref == 'refs/heads/main'
-    # macOS is juicebox's (AttilaTheFun/juicebox: Apple's userland and Xcode), in the job's own container
-    runs-on: [self-hosted, ci]
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      # The runner has no network but its egress proxy, and WebRTC gathers no
-      # candidates on lo: an interface of the job's own, which leads nowhere.
-      - name: An interface for WebRTC
+      - name: The shared tools
         run: |
-          ip link add webrtc0 type bridge
-          ip address add 192.0.2.1/32 dev webrtc0
-          ip link set webrtc0 up
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { name: bundle, path: .build }
-      - run: |
-          unzip -q .build/CWebRTC.artifactbundle.zip -d .build/bundle
-          juicebox-ci up
-          juicebox-ci run --timeout 900 -- swift run --package-path Tools/cwebrtc_bundle cwebrtc-bundle pin --path .build/bundle/CWebRTC.artifactbundle
-      - run: juicebox-ci run --timeout 1500 -- swift build --build-tests
-      - shell: bash
-        run: set -o pipefail; juicebox-ci run --timeout 600 -- swift test --skip-build 2>&1 | tee macos.log
-      - if: always()
-        run: juicebox-ci down || true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with: { name: macos-log, path: macos.log, retention-days: 1 }
-
-  proof:
-    needs: [bundle, macos]
-    runs-on: [self-hosted, ci]
-    timeout-minutes: 30
-    env:
-      VERSION: ${{ needs.bundle.outputs.version }}
-      # proof-diff reads the release before's proof.zip (contents: read).
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { pattern: "*-log", path: logs, merge-multiple: true }
-      - shell: bash
+          tools="$RUNNER_TEMP/build_tools"
+          git clone --quiet --depth 1 --branch "$BUILD_TOOLS_VERSION" https://github.com/AttilaTheFun/build_tools.git "$tools"
+          [ "$(git -C "$tools" rev-parse HEAD)" = "$BUILD_TOOLS_COMMIT" ] || { echo "::error::build_tools $BUILD_TOOLS_VERSION isn't $BUILD_TOOLS_COMMIT"; exit 1; }
+          for product in tests-proof proof-diff release; do swift build -c release --package-path "$tools" --product "$product"; done
+          swift build -c release --package-path "$tools" --show-bin-path >> "$GITHUB_PATH"
+      # tests-proof reads swift test's logs; the C loopbacks and the web's
+      # gate the release and are named in the notes.
+      - name: The proof
+        env:
+          # proof-diff reads the release before's proof.zip.
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git clone --quiet --depth 1 --branch "$BUILD_TOOLS_VERSION" https://github.com/AttilaTheFun/build_tools.git "$RUNNER_TEMP/build_tools"
-          [ "$(git -C "$RUNNER_TEMP/build_tools" rev-parse HEAD)" = "$BUILD_TOOLS_COMMIT" ] || { echo "::error::build_tools $BUILD_TOOLS_VERSION isn't $BUILD_TOOLS_COMMIT"; exit 1; }
-          swift build -c release --package-path "$RUNNER_TEMP/build_tools" --product tests-proof
-          swift build -c release --package-path "$RUNNER_TEMP/build_tools" --product proof-diff
-          bin="$(swift build -c release --package-path "$RUNNER_TEMP/build_tools" --show-bin-path)"
-          # tests-proof reads swift test logs; the C loopbacks and the web
-          # loopback gate the release (this job needs theirs) and are named
-          # in the notes.
-          "$bin/tests-proof" --out proof --zip proof.zip --app communication --version "$VERSION" \
-            "linux=Linux (Swift 6.4.2, this release's bundle)=logs/linux.log" "macos=macOS 26=logs/macos.log"
-          "$bin/proof-diff" make proof.zip --out proof-diff.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with: { name: release-files, retention-days: 1, path: "proof.zip\nproof-diff.json" }
-
-  # The draft of main's commit, with the bundle, the proof and CHANGELOG.md's
-  # notes for the version.
-  propose:
-    needs: [bundle, proof]
-    if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, ci]
-    timeout-minutes: 10
-    permissions:
-      # The draft and its assets.
-      contents: write
-    env:
-      VERSION: ${{ needs.bundle.outputs.version }}
-      CHECKSUM: ${{ needs.bundle.outputs.checksum }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { name: bundle, path: release }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { name: release-files, path: release }
-      - name: The draft
-        shell: bash
+          tests-proof --out "$RUNNER_TEMP/proof" --zip "$RUNNER_TEMP/files/proof.zip" --app communication --version "$VERSION" \
+            "linux=Linux (Swift 6.4.2, this release's bundle)=$RUNNER_TEMP/logs/linux.log" "macos=macOS 27 (juicebox)=$RUNNER_TEMP/logs/macos.log"
+          proof-diff make "$RUNNER_TEMP/files/proof.zip" --out "$RUNNER_TEMP/files/proof-diff.json"
+      - name: The notes
         run: |
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::the version is N.N.N"; exit 1; }
-          [[ "$CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no checksum"; exit 1; }
-          ! gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 || { echo "::error::v$VERSION exists"; exit 1; }
           # The version's section of CHANGELOG.md (prepare wrote it).
-          awk -v heading="## $VERSION" '$0 == heading { on = 1; next } on && /^## / { exit } on' CHANGELOG.md > notes.md
-          [ -s notes.md ] || { echo "::error::CHANGELOG.md has no $VERSION section: prepare the release first"; exit 1; }
-          (cd release && sha256sum CWebRTC.artifactbundle.zip proof.zip proof-diff.json > SHA256SUMS)
-          { cat notes.md; echo; echo "Proposed from $GITHUB_SHA by run $GITHUB_RUN_ID. Package.swift names this release's CWebRTC.artifactbundle.zip (checksum $CHECKSUM), rebuilt here and compared. Its proof (proof.zip) is its tests' results on Linux (over this bundle) and macOS, compared with the release before's (proof-diff.json); CWebRTC's C loopback on each variant and the web backend's loopback in headless Chrome passed too."; } > release-notes.md
-          gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "Communication $VERSION" \
-            --notes-file release-notes.md release/CWebRTC.artifactbundle.zip release/SHA256SUMS release/proof.zip release/proof-diff.json
+          awk -v heading="## $VERSION" '$0 == heading { on = 1; next } on && /^## / { exit } on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          [ -s "$RUNNER_TEMP/notes.md" ] || { echo "::error::CHANGELOG.md has no $VERSION section: prepare the release first"; exit 1; }
+          checksum="$(cat "$RUNNER_TEMP/checksum")"
+          [[ "$checksum" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no checksum"; exit 1; }
+          printf '\nProposed from %s by run %s. Package.swift names this release'"'"'s CWebRTC.artifactbundle.zip (checksum %s), rebuilt here and compared. Its proof (proof.zip) is its tests on Linux (over this bundle) and macOS, compared with the release before (proof-diff.json); the C loopback on each Linux variant and the web backend'"'"'s loopback in headless Chrome passed too.\n' \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$checksum" >> "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+          (cd "$RUNNER_TEMP/files" && sha256sum CWebRTC.artifactbundle.zip proof.zip proof-diff.json > SHA256SUMS)
+      # A release is only ever of main.
+      - name: The draft
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release draft "$VERSION" --kind release --notes "$RUNNER_TEMP/notes.md" --app Communication --commit "$GITHUB_SHA"
+          release attach "v$VERSION" "$RUNNER_TEMP/files"

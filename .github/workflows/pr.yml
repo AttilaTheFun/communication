@@ -1,0 +1,71 @@
+# Communication's pre-merge job, the required check: CWebRTC's bundle rebuilt from the commit
+# (all four variants, and each one's C loopback) and checked against the one Package.swift names (`cwebrtc-bundle
+# verify`), then the package built and tested on Linux over that bundle (`pin --path`), so it never needs a release's
+# asset before it's published (Docs/releasing.md). The Apple and web backends are tested in the release job.
+# One pre-merge, one post-merge and one release job per repository, each on Nimbus' one CI image (`[self-hosted, ci]`:
+# Linux, and macOS in juicebox); none on GitHub's runners.
+# A fork's pull request runs nothing: it reaches no Nimbus runner. Its skipped check counts as passed, so nobody merges a
+# fork's pull request directly: a maintainer reads it and pushes it to a branch here, which runs `pr`.
+name: pr
+on:
+  pull_request:
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  # LiveKit's libwebrtc, pinned by SHA-256 in Tools/cwebrtc_bundle/Sources/Pins.swift.
+  LIVEKIT: webrtc-83af826
+  # The NDK Swift's Android SDK sets up with, pinned by SHA-256.
+  NDK: android-ndk-r27c
+  NDK_SHA256: 59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc
+jobs:
+  pr:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, ci]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      # The runner has no network but its egress proxy, and WebRTC gathers no
+      # candidates on lo, so two peers here would never connect: an interface of
+      # the job's own, which leads nowhere.
+      - name: An interface for WebRTC
+        run: |
+          ip link add webrtc0 type bridge
+          ip address add 192.0.2.1/32 dev webrtc0
+          ip link set webrtc0 up
+      # Android's shim is compiled against its sysroot and libc++ (LiveKit's
+      # Android libwebrtc is built against it, std::__ndk1), by this image's clang.
+      - name: The NDK
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ndk.zip" "https://dl.google.com/android/repository/$NDK-linux.zip"
+          echo "$NDK_SHA256  $RUNNER_TEMP/ndk.zip" | sha256sum -c --quiet -
+          unzip -q "$RUNNER_TEMP/ndk.zip" -d "$RUNNER_TEMP" && rm "$RUNNER_TEMP/ndk.zip"
+      # Android's loopback is linked, not run: it runs on a device
+      # (Docs/platforms.md: Waydroid, by hand).
+      - name: The variants, and CWebRTC's loopback over each
+        run: |
+          swift build --package-path Tools/cwebrtc_bundle
+          tool="$(swift build --package-path Tools/cwebrtc_bundle --show-bin-path)/cwebrtc-bundle"
+          for platform in linux-x64 linux-arm64 android-arm64 android-x64; do
+            "$tool" variant --platform "$platform" --livekit "$LIVEKIT" --ndk "$RUNNER_TEMP/$NDK" --out .build/variants
+            "$tool" loopback --platform "$platform" --variants .build/variants --ndk "$RUNNER_TEMP/$NDK"
+          done
+      # As a release from this commit would carry it. Its checksum is in the
+      # log, for a prepare pull request.
+      - name: The bundle, compared with Package.swift's
+        run: |
+          tool="$(swift build --package-path Tools/cwebrtc_bundle --show-bin-path)/cwebrtc-bundle"
+          "$tool" assemble --version auto --out .build/CWebRTC.artifactbundle.zip .build/variants
+          "$tool" verify --zip .build/CWebRTC.artifactbundle.zip
+      - name: Build, over this commit's bundle
+        run: |
+          unzip -q .build/CWebRTC.artifactbundle.zip -d .build/bundle
+          swift run --package-path Tools/cwebrtc_bundle cwebrtc-bundle pin --path .build/bundle/CWebRTC.artifactbundle
+          swift build --build-tests
+      - name: Test
+        run: swift test --skip-build
