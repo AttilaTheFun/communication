@@ -101,12 +101,13 @@ jobs:
           swift run --package-path Tools/cwebrtc_bundle cwebrtc-bundle pin --path .build/bundle/CWebRTC.artifactbundle
           swift build --build-tests
           swift test --skip-build 2>&1 | tee "$RUNNER_TEMP/logs/linux.log"
-      # The Apple backend (LiveKit's xcframework).
+      # The Apple backend (LiveKit's xcframework). A build folder of its own: Linux's names the xcframework by its whole
+      # path, and the checkout is elsewhere to macOS (under /Volumes/SystemRoot).
       - name: macOS (juicebox)
         run: |
           juicebox-ci up
-          juicebox-ci run --timeout 1500 -- swift build --build-tests
-          juicebox-ci run --timeout 600 -- swift test --skip-build 2>&1 | tee "$RUNNER_TEMP/logs/macos.log"
+          juicebox-ci run --timeout 1500 -- swift build --build-tests --scratch-path .build/macos
+          juicebox-ci run --timeout 600 -- swift test --skip-build --scratch-path .build/macos 2>&1 | tee "$RUNNER_TEMP/logs/macos.log"
       - if: always()
         run: juicebox-ci down || true
       # Tests/WebLoopback takes Communication by path, so over this run's
