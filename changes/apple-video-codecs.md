@@ -1,0 +1,1 @@
+- Apple platforms: video is offered and accepted in VP8, VP9 and AV1 as well as H.264. Connections with the system's audio playback had H.264 alone.

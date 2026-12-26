@@ -18,7 +18,10 @@ final class WebRTCRuntime: @unchecked Sendable {
             lock.lock(); defer { lock.unlock() }
             if let made { return made }
             try initializeSSL()
-            let factory = LKRTCPeerConnectionFactory()
+            // The codecs said: the plain initializer has H.264 alone, and a
+            // browser or a Linux peer may have only VP8 in common with us.
+            let factory = LKRTCPeerConnectionFactory(encoderFactory: LKRTCDefaultVideoEncoderFactory(),
+                                                     decoderFactory: LKRTCDefaultVideoDecoderFactory())
             made = factory
             return factory
         }
